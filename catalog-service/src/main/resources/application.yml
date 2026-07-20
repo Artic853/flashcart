@@ -18,6 +18,11 @@ spring:
       port: 6379
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        spring.json.add.type.headers: false
     consumer:
       group-id: catalog-service
       auto-offset-reset: earliest
@@ -28,6 +33,10 @@ spring:
         spring.json.use.type.headers: false
         spring.json.value.default.type: com.flashcart.catalog.event.InventoryUpdatedEvent
         spring.json.trusted.packages: "*"
+
+logging:
+  pattern:
+    level: "%5p [rid:%X{requestId:-}]"
 
 flashcart:
   cache:

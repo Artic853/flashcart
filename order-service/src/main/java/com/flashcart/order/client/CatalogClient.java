@@ -1,6 +1,7 @@
 package com.flashcart.order.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -16,7 +17,17 @@ public class CatalogClient {
     private final RestClient restClient;
 
     public CatalogClient(@Value("${flashcart.catalog-uri}") String catalogUri) {
-        this.restClient = RestClient.builder().baseUrl(catalogUri).build();
+        this.restClient = RestClient.builder()
+                .baseUrl(catalogUri)
+                // Propagate the request id so the trace continues downstream.
+                .requestInterceptor((request, body, execution) -> {
+                    String requestId = MDC.get("requestId");
+                    if (requestId != null) {
+                        request.getHeaders().set("X-Request-Id", requestId);
+                    }
+                    return execution.execute(request, body);
+                })
+                .build();
     }
 
     public ProductDto getProduct(Long productId) {

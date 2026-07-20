@@ -30,6 +30,10 @@ spring:
         spring.json.value.default.type: com.flashcart.order.event.PaymentResultEvent
         spring.json.trusted.packages: "*"
 
+logging:
+  pattern:
+    level: "%5p [rid:%X{requestId:-}]"
+
 flashcart:
   catalog-uri: ${CATALOG_URI:http://localhost:8081}
   inventory-uri: ${INVENTORY_URI:http://localhost:8082}

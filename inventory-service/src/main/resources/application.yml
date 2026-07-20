@@ -20,6 +20,10 @@ spring:
       properties:
         spring.json.add.type.headers: false
 
+logging:
+  pattern:
+    level: "%5p [rid:%X{requestId:-}]"
+
 flashcart:
   reservation:
     ttl-minutes: 15

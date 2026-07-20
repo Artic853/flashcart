@@ -30,6 +30,10 @@ spring:
         spring.json.value.default.type: com.flashcart.payment.event.OrderCreatedEvent
         spring.json.trusted.packages: "*"
 
+logging:
+  pattern:
+    level: "%5p [rid:%X{requestId:-}]"
+
 flashcart:
   gateway:
     success-rate: 0.9

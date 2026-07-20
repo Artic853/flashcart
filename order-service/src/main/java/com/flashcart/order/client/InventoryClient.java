@@ -1,5 +1,6 @@
 package com.flashcart.order.client;
 
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -12,7 +13,17 @@ public class InventoryClient {
     private final RestClient restClient;
 
     public InventoryClient(@Value("${flashcart.inventory-uri}") String inventoryUri) {
-        this.restClient = RestClient.builder().baseUrl(inventoryUri).build();
+        this.restClient = RestClient.builder()
+                .baseUrl(inventoryUri)
+                // Propagate the request id so the trace continues downstream.
+                .requestInterceptor((request, body, execution) -> {
+                    String requestId = MDC.get("requestId");
+                    if (requestId != null) {
+                        request.getHeaders().set("X-Request-Id", requestId);
+                    }
+                    return execution.execute(request, body);
+                })
+                .build();
     }
 
     public void reserve(Long productId, String orderId, int quantity) {

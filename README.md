@@ -1,5 +1,7 @@
 # FlashCart — E-Commerce Microservices
 
+[![CI](https://github.com/Artic853/flashcart/actions/workflows/ci.yml/badge.svg)](https://github.com/Artic853/flashcart/actions/workflows/ci.yml)
+
 A 5-service e-commerce backend modeled on Flipkart-style architecture: product catalog, inventory with reservations, saga-orchestrated orders, idempotent payments, and an API gateway — built with Java 21, Spring Boot 3, Kafka, Redis, and PostgreSQL.
 
 ## Architecture
@@ -100,6 +102,9 @@ CREATED → RESERVED → PAID / CANCELLED → SHIPPED → DELIVERED
 - **Idempotency via unique constraint**, not a check-then-insert: the DB unique index on `idempotency_key` closes the race where two identical requests arrive concurrently — the loser's insert fails and it re-reads the stored result.
 - **Fixed-window rate limiting** in the gateway (Redis `INCR` per IP per minute): atomic, works across multiple gateway replicas, and fails open if Redis is down (availability over strict limiting).
 - **Orchestration-style saga** (Order Service drives the flow) rather than choreography — easier to trace and to reason about compensation.
+- **After-commit event publishing** in Inventory: `inventory.updated` is sent via a transaction synchronization hook, so a rolled-back stock change never emits an event claiming it happened.
+- **Dead-letter topics**: each Kafka consumer retries a failing record 3 times (1s apart), then parks it on `<topic>.dlt` instead of blocking the partition forever.
+- **End-to-end request tracing**: the gateway assigns `X-Request-Id`, every service puts it into the logging MDC (`[rid:...]` in each log line), and Order Service forwards it on its REST calls to Catalog and Inventory — one grep across service logs reconstructs a request's full path.
 - Single Postgres instance with per-service table ownership (services never touch each other's tables) to keep the local footprint small; per-service databases would be the production split.
 
 ## Kafka Topics
@@ -115,12 +120,14 @@ CREATED → RESERVED → PAID / CANCELLED → SHIPPED → DELIVERED
 ## Testing
 
 ```bash
-# Unit tests (run inside any service directory; needs a local JDK 21 + Maven,
-# or run them via the Docker build by removing -DskipTests in the Dockerfile)
+# Inside any service directory (needs JDK 21 + Maven; integration tests also need Docker
+# and skip themselves automatically when Docker is absent)
 mvn test
 ```
 
-Covered: payment idempotency (replay returns stored result, no double publish) and inventory reservation invariants (reserved stock counts against availability, insufficient stock → 409).
+- **Unit tests** — payment idempotency (replay returns the stored result, no double publish) and inventory reservation invariants (reserved stock counts against availability, insufficient stock → 409).
+- **Integration tests (TestContainers)** — run against a real PostgreSQL with the production schema. The key one fires 10 concurrent reservation attempts at 5 units of stock and asserts exactly 5 succeed: pessimistic locking can only be proven with real database locks, not mocks.
+- **CI** — GitHub Actions builds and tests all five services on every push (see badge above).
 
 ### Load testing
 

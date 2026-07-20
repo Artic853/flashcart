@@ -16,6 +16,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
@@ -125,9 +127,20 @@ public class InventoryService {
         publishUpdate(inv);
     }
 
+    // Publish only after the transaction commits: if the stock change rolls
+    // back, no event announcing it must ever reach consumers.
     private void publishUpdate(Inventory inv) {
-        kafkaTemplate.send(TOPIC, String.valueOf(inv.getProductId()),
-                new InventoryUpdatedEvent(inv.getProductId(), inv.available()));
+        InventoryUpdatedEvent event = new InventoryUpdatedEvent(inv.getProductId(), inv.available());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    kafkaTemplate.send(TOPIC, String.valueOf(event.productId()), event);
+                }
+            });
+        } else {
+            kafkaTemplate.send(TOPIC, String.valueOf(event.productId()), event);
+        }
     }
 
     private StockResponse toResponse(Inventory inv) {
