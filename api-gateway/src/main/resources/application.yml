@@ -1,5 +1,6 @@
 server:
-  port: 8080
+  # PORT is injected by Render/Fly; 8080 everywhere else (compose maps 8080:8080).
+  port: ${PORT:8080}
 
 spring:
   application:
@@ -66,3 +67,8 @@ resilience4j:
 flashcart:
   rate-limit:
     requests-per-minute: 100
+  usage:
+    # Embedded H2 file for the visitor counter (gateway-local, not the shared
+    # Postgres). On an ephemeral filesystem this file is lost on redeploy and
+    # the counter honestly restarts at zero -- see DEPLOY.md.
+    db-path: ${USAGE_DB:./usage}

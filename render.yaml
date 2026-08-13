@@ -1,0 +1,187 @@
+# FlashCart on Render — PAID TIERS ONLY. This blueprint does not fit any free
+# plan and is not a one-click free deploy; see DEPLOY.md for why and for what
+# it costs. It is committed because it is the honest shape of a hosted
+# FlashCart, not because hosting it is cheap.
+#
+# Weak point, stated up front: Render has no managed Kafka. The `flashcart-kafka`
+# private service below runs a single broker with a disk. That is fine for a
+# demo and wrong for anything else — point SPRING_KAFKA_BOOTSTRAP_SERVERS at a
+# managed Kafka (Confluent Cloud, Redpanda Cloud, Aiven, MSK) for real use.
+#
+# Verify plan names and prices against Render's current docs and pricing page
+# before deploying; both change, and the figures in DEPLOY.md are estimates.
+
+# NOTE (read before deploying): Render's `connectionString` property is a
+# libpq URL (postgres://user:pass@host/db). Spring wants a JDBC URL, and the
+# four data services currently take their credentials from application.yml
+# (flashcart/flashcart). After the first apply you must set, per service,
+#   SPRING_DATASOURCE_URL=jdbc:postgresql://<host>/<db>
+#   SPRING_DATASOURCE_USERNAME / SPRING_DATASOURCE_PASSWORD
+# from the dashboard, and run init-db.sql against the database once (it is not
+# applied automatically outside docker-compose). This blueprint gets you the
+# topology, not a hands-off deploy.
+databases:
+  - name: flashcart-postgres
+    databaseName: flashcart
+    user: flashcart
+    plan: basic-256mb          # smallest paid plan; free Postgres expires after 30 days
+
+services:
+  # ------------------------------------------------------------- key/value
+  - type: redis
+    name: flashcart-redis
+    plan: starter              # rate-limit counters + product cache; no free plan
+    ipAllowList: []            # private network only
+
+  # ------------------------------------------------------------------ kafka
+  - type: pserv
+    name: flashcart-kafka
+    runtime: image
+    plan: standard             # a broker on 512 MB is asking for trouble
+    image:
+      url: docker.io/bitnami/kafka:3.6
+    disk:
+      name: kafka-data
+      mountPath: /bitnami/kafka
+      sizeGB: 10
+    envVars:
+      - key: PORT
+        value: 9092
+      - key: KAFKA_CFG_NODE_ID
+        value: "1"
+      - key: KAFKA_CFG_PROCESS_ROLES
+        value: broker,controller
+      - key: KAFKA_CFG_CONTROLLER_QUORUM_VOTERS
+        value: 1@localhost:9093
+      - key: KAFKA_CFG_LISTENERS
+        value: PLAINTEXT://:9092,CONTROLLER://:9093
+      - key: KAFKA_CFG_ADVERTISED_LISTENERS
+        value: PLAINTEXT://flashcart-kafka:9092
+      - key: KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP
+        value: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      - key: KAFKA_CFG_CONTROLLER_LISTENER_NAMES
+        value: CONTROLLER
+      - key: KAFKA_CFG_INTER_BROKER_LISTENER_NAME
+        value: PLAINTEXT
+      - key: KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR
+        value: "1"
+      - key: KAFKA_CFG_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+        value: "1"
+      - key: ALLOW_PLAINTEXT_LISTENER
+        value: "yes"
+
+  # --------------------------------------------------------------- catalog
+  - type: pserv
+    name: flashcart-catalog
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./catalog-service/Dockerfile
+    dockerContext: ./catalog-service
+    envVars:
+      - key: PORT
+        value: 8080            # these services hardcode server.port: 8080
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=75
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: flashcart-postgres
+          property: connectionString
+      - key: SPRING_REDIS_HOST
+        fromService:
+          type: redis
+          name: flashcart-redis
+          property: host
+      - key: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        value: flashcart-kafka:9092
+
+  # ------------------------------------------------------------- inventory
+  - type: pserv
+    name: flashcart-inventory
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./inventory-service/Dockerfile
+    dockerContext: ./inventory-service
+    envVars:
+      - key: PORT
+        value: 8080
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=75
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: flashcart-postgres
+          property: connectionString
+      - key: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        value: flashcart-kafka:9092
+
+  # ----------------------------------------------------------------- order
+  - type: pserv
+    name: flashcart-order
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./order-service/Dockerfile
+    dockerContext: ./order-service
+    envVars:
+      - key: PORT
+        value: 8080
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=75
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: flashcart-postgres
+          property: connectionString
+      - key: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        value: flashcart-kafka:9092
+      - key: CATALOG_URI
+        value: http://flashcart-catalog:8080
+      - key: INVENTORY_URI
+        value: http://flashcart-inventory:8080
+
+  # --------------------------------------------------------------- payment
+  - type: pserv
+    name: flashcart-payment
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./payment-service/Dockerfile
+    dockerContext: ./payment-service
+    envVars:
+      - key: PORT
+        value: 8080
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=75
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: flashcart-postgres
+          property: connectionString
+      - key: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        value: flashcart-kafka:9092
+
+  # --------------------------------------- gateway (public; serves the UI)
+  - type: web
+    name: flashcart-gateway
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./api-gateway/Dockerfile
+    dockerContext: ./api-gateway
+    healthCheckPath: /healthz
+    disk:
+      name: gateway-usage       # visitor counter; without it the count resets on every deploy
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=75
+      - key: USAGE_DB
+        value: /data/usage
+      - key: SPRING_REDIS_HOST
+        fromService:
+          type: redis
+          name: flashcart-redis
+          property: host
+      - key: CATALOG_URI
+        value: http://flashcart-catalog:8080
+      - key: INVENTORY_URI
+        value: http://flashcart-inventory:8080
+      - key: ORDER_URI
+        value: http://flashcart-order:8080
+      - key: PAYMENT_URI
+        value: http://flashcart-payment:8080

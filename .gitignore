@@ -7,3 +7,11 @@ target/
 .vscode/
 .DS_Store
 *.log
+
+# Visitor-counter database (created at runtime by the gateway)
+usage.mv.db
+usage.trace.db
+*.mv.db
+*.db
+__pycache__/
+*.pyc

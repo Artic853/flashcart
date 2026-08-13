@@ -39,15 +39,43 @@ public class ProductService {
 
     // Cache-aside: Redis hit -> return; miss -> Postgres -> populate Redis with TTL.
     public Product getProduct(Long id) {
+        return getProductCached(id).getProduct();
+    }
+
+    /**
+     * Same cache-aside read, but reports whether the value came from Redis so
+     * callers (and the storefront, via the X-Cache response header) can show a
+     * measured hit/miss instead of guessing at one.
+     */
+    public CacheLookup getProductCached(Long id) {
         String key = KEY_PREFIX + id;
         Product cached = redisTemplate.opsForValue().get(key);
         if (cached != null) {
-            return cached;
+            return new CacheLookup(cached, true);
         }
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found: " + id));
         redisTemplate.opsForValue().set(key, product, cacheTtl);
-        return product;
+        return new CacheLookup(product, false);
+    }
+
+    /** A product read plus where it actually came from. */
+    public static final class CacheLookup {
+        private final Product product;
+        private final boolean cacheHit;
+
+        CacheLookup(Product product, boolean cacheHit) {
+            this.product = product;
+            this.cacheHit = cacheHit;
+        }
+
+        public Product getProduct() {
+            return product;
+        }
+
+        public boolean isCacheHit() {
+            return cacheHit;
+        }
     }
 
     public List<Product> search(String query) {
@@ -61,10 +89,11 @@ public class ProductService {
         return productRepository.save(product);
     }
 
-    public void evictFromCache(Long productId) {
+    public boolean evictFromCache(Long productId) {
         Boolean deleted = redisTemplate.delete(KEY_PREFIX + productId);
         if (Boolean.TRUE.equals(deleted)) {
             log.info("Evicted product {} from cache after inventory update", productId);
         }
+        return Boolean.TRUE.equals(deleted);
     }
 }

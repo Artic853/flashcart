@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlashCart — saga storefront</title>
+<meta name="description" content="A storefront over the FlashCart microservices: browse the cached catalog, place an order and watch the Kafka saga settle to PAID or CANCELLED in real time.">
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0:      #ffffff;
+  --surface-1:      #fcfcfb;
+  --surface-2:      #f0efec;
+  --border:         #e2e1dc;
+  --text-primary:   #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted:     #86847d;
+  --series-1:       #2a78d6;
+  --series-2:       #eb6834;
+  --series-3:       #1baf7a;
+  --series-4:       #eda100;
+  --series-5:       #e87ba4;
+  --good:           #008300;
+  --warning:        #eda100;
+  --critical:       #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #262624;
+    --border: #383835;
+    --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #8f8e85;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+    --series-4: #c98500; --series-5: #d55181;
+    --good: #008300; --warning: #c98500; --critical: #e66767;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #262624;
+  --border: #383835;
+  --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #8f8e85;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --series-4: #c98500; --series-5: #d55181;
+  --good: #008300; --warning: #c98500; --critical: #e66767;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--surface-0);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.viz-root {
+  background: var(--surface-0);
+  color: var(--text-primary);
+  min-height: 100vh;
+  padding: 24px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.wrap { max-width: 1200px; margin: 0 auto; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.num  { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- header */
+header.site {
+  display: flex; flex-wrap: wrap; gap: 12px 20px;
+  align-items: flex-start; justify-content: space-between;
+  padding-bottom: 16px; margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+header.site h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
+header.site p.tag { margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 62ch; }
+.header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.header-links { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.header-links a { color: var(--text-secondary); text-decoration: none; border-bottom: 1px solid var(--border); }
+.header-links a:hover { color: var(--text-primary); }
+.sep { color: var(--text-muted); }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-1); color: var(--text-secondary);
+  padding: 4px 10px; font-size: 13px; white-space: nowrap;
+}
+.badge strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex: none; }
+
+button, .btn {
+  font: inherit; font-size: 14px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-1); color: var(--text-primary);
+  padding: 7px 12px; cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--surface-2); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary { background: var(--series-1); border-color: var(--series-1); color: #ffffff; }
+button.primary:hover:not(:disabled) { filter: brightness(0.94); background: var(--series-1); }
+:where(a, button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- layout */
+.grid { display: grid; gap: 16px; }
+.cols-2 { grid-template-columns: 1fr 1fr; }
+.card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+}
+.card h2 { font-size: 16px; margin: 0 0 4px; }
+.card h3 { font-size: 14px; margin: 16px 0 6px; color: var(--text-secondary); }
+.card p.hint { margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; }
+.note { color: var(--text-muted); font-size: 12px; margin: 10px 0 0; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.spread { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+
+.strip {
+  display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+  margin-bottom: 16px;
+}
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-1); padding: 5px 9px;
+  font-size: 12.5px; color: var(--text-secondary);
+}
+.chip .k { color: var(--text-muted); }
+.chip .v { color: var(--text-primary); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.chip.warn { border-color: var(--warning); }
+.banner {
+  border: 1px solid var(--warning); border-left-width: 4px;
+  border-radius: 8px; background: var(--surface-1);
+  padding: 10px 12px; font-size: 13px; color: var(--text-secondary);
+  margin-bottom: 16px;
+}
+.banner strong { color: var(--text-primary); }
+
+/* --------------------------------------------------------------- catalog */
+.search { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+input[type="search"], input[type="number"], select {
+  font: inherit; font-size: 14px; color: var(--text-primary);
+  background: var(--surface-0); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 10px;
+}
+input[type="search"] { flex: 1 1 240px; min-width: 0; }
+.products { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.product {
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-0); padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.product .name { font-weight: 600; font-size: 14.5px; line-height: 1.3; }
+.product .cat { font-size: 12px; color: var(--text-muted); }
+.product .price { font-size: 15px; font-variant-numeric: tabular-nums; }
+.product .desc { font-size: 12.5px; color: var(--text-secondary); }
+.stock { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); }
+.stock .sq { width: 8px; height: 8px; border-radius: 2px; background: var(--good); flex: none; }
+.stock.low .sq { background: var(--warning); }
+.stock.out .sq { background: var(--critical); }
+.product .actions { display: flex; gap: 8px; align-items: center; margin-top: auto; }
+.product input[type="number"] { width: 66px; }
+
+/* ------------------------------------------------------------------ saga */
+.pipeline { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 4px 0 6px; }
+.stage {
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-0); padding: 12px;
+  display: flex; flex-direction: column; gap: 6px;
+  position: relative;
+}
+.stage .st-head { display: flex; align-items: center; gap: 8px; }
+.stage .st-icon {
+  width: 22px; height: 22px; border-radius: 50%; flex: none;
+  border: 2px solid var(--border); background: var(--surface-1);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; color: var(--text-muted);
+}
+.stage .st-name { font-size: 13.5px; font-weight: 600; }
+.stage .st-detail { font-size: 12.5px; color: var(--text-secondary); min-height: 2.6em; }
+.stage .st-time { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.stage[data-state="active"] { border-color: var(--series-1); }
+.stage[data-state="active"] .st-icon { border-color: var(--series-1); color: var(--series-1); }
+.stage[data-state="active"] .st-icon::after {
+  content: ""; position: absolute; width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--series-1); animation: ping 1.4s ease-out infinite;
+}
+.stage[data-state="done"] { border-color: var(--good); }
+.stage[data-state="done"] .st-icon { border-color: var(--good); color: var(--good); }
+.stage[data-state="failed"] { border-color: var(--critical); }
+.stage[data-state="failed"] .st-icon { border-color: var(--critical); color: var(--critical); }
+.stage[data-state="skipped"] { opacity: 0.55; }
+@keyframes ping { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
+
+.outcome {
+  display: inline-flex; align-items: center; gap: 8px;
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 10px; font-size: 13.5px; background: var(--surface-0);
+}
+.outcome .sq { width: 10px; height: 10px; border-radius: 2px; flex: none; background: var(--text-muted); }
+.outcome[data-kind="paid"] { border-color: var(--good); }
+.outcome[data-kind="paid"] .sq { background: var(--good); }
+.outcome[data-kind="cancelled"] { border-color: var(--critical); }
+.outcome[data-kind="cancelled"] .sq { background: var(--critical); }
+
+.log {
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-0);
+  max-height: 220px; overflow-y: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.6;
+}
+.log div { padding: 3px 10px; border-bottom: 1px solid var(--surface-2); display: flex; gap: 10px; }
+.log div:last-child { border-bottom: 0; }
+.log .t { color: var(--text-muted); flex: none; font-variant-numeric: tabular-nums; }
+.log .m { color: var(--text-secondary); word-break: break-word; }
+.log .m b { color: var(--text-primary); font-weight: 600; }
+.log .m.err { color: var(--critical); }
+
+/* ---------------------------------------------------------------- charts */
+figure { margin: 0; }
+figcaption { font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; }
+svg { display: block; max-width: 100%; }
+svg text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-secondary); margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 10px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--text-muted); font-weight: 500; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.tbl-toggle { margin-top: 10px; font-size: 13px; }
+[hidden] { display: none !important; }
+
+footer.site {
+  margin-top: 24px; padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted); font-size: 12.5px;
+}
+footer.site p { margin: 0 0 6px; }
+
+@media (max-width: 900px) {
+  .cols-2 { grid-template-columns: 1fr; }
+  .pipeline { grid-template-columns: 1fr; }
+  .stage .st-detail { min-height: 0; }
+}
+@media (max-width: 560px) {
+  .viz-root { padding: 16px; font-size: 14.5px; }
+  .card { padding: 16px; }
+  .products { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+  .stage[data-state="active"] .st-icon::after { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+
+  <header class="site">
+    <div>
+      <h1>FlashCart storefront</h1>
+      <p class="tag">A browser front end for the five FlashCart services. Browse the Redis-cached catalog, place a real order, and watch the Kafka saga settle to <strong>PAID</strong> or <strong>CANCELLED</strong>.</p>
+    </div>
+    <div class="header-right">
+      <span class="header-links">
+        <a href="https://github.com/Artic853/flashcart">GitHub repo</a>
+        <span class="sep">·</span>
+        <a href="https://artic853.github.io">All projects</a>
+      </span>
+      <span class="badge" id="usage-badge" hidden>
+        <span class="dot" aria-hidden="true"></span>
+        <strong id="usage-count">0</strong> <span id="usage-word">visitors</span>
+      </span>
+      <button id="theme-toggle" type="button" aria-pressed="false">Dark</button>
+    </div>
+  </header>
+
+  <div class="banner" id="mode-banner" hidden>
+    <strong>Demo mode: in-memory stubs, no Kafka saga.</strong>
+    <span id="mode-banner-text"></span>
+  </div>
+
+  <div class="strip" id="status-strip">
+    <span class="chip"><span class="k">gateway</span> <span class="v" id="chip-health">checking…</span></span>
+    <span class="chip"><span class="k">X-Request-Id</span> <span class="v" id="chip-rid">—</span></span>
+    <span class="chip" id="chip-orders" hidden><span class="k">orders placed here</span> <span class="v" id="chip-orders-n">0</span></span>
+  </div>
+
+  <div class="banner" id="ratelimit-banner" hidden>
+    <strong>Rate limit tripped on purpose.</strong>
+    <span id="ratelimit-banner-text"></span>
+  </div>
+
+  <div class="grid" style="margin-bottom:16px">
+
+    <!-- ------------------------------------------------------- catalog -->
+    <section class="card" aria-labelledby="h-catalog">
+      <div class="spread">
+        <div>
+          <h2 id="h-catalog">Catalog</h2>
+          <p class="hint" id="catalog-hint">Read through the gateway from <span class="mono">/products</span> (catalog service, Redis cache-aside) with live stock from <span class="mono">/inventory/{id}</span>.</p>
+        </div>
+      </div>
+      <form class="search" id="search-form" role="search">
+        <input type="search" id="search-input" placeholder="Search the catalog (Postgres full-text) — e.g. apple, gaming" aria-label="Search products">
+        <button type="submit">Search</button>
+        <button type="button" id="search-clear">Show all</button>
+      </form>
+      <div class="products" id="products" aria-live="polite"><p class="note">Loading products…</p></div>
+      <p class="note" id="catalog-note">Prices are the seeded catalog values in INR. Stock numbers are read live; they change when your orders settle.</p>
+    </section>
+
+    <!-- ---------------------------------------------------------- saga -->
+    <section class="card" aria-labelledby="h-saga">
+      <div class="spread">
+        <div>
+          <h2 id="h-saga">Order saga, live</h2>
+          <p class="hint" id="saga-hint">Order service reserves stock over REST, publishes <span class="mono">order.created</span>, payment service answers with <span class="mono">payment.success</span> or <span class="mono">payment.failed</span>, and the order settles. The payment gateway is simulated at a 90% success rate, so roughly one order in ten takes the compensating path.</p>
+        </div>
+        <div class="row">
+          <span class="outcome" id="saga-outcome" data-kind="idle"><span class="sq" aria-hidden="true"></span><span id="saga-outcome-text">no order yet</span></span>
+        </div>
+      </div>
+
+      <div class="pipeline" id="pipeline">
+        <div class="stage" data-stage="created" data-state="idle">
+          <div class="st-head"><span class="st-icon" aria-hidden="true">1</span><span class="st-name">Order created</span></div>
+          <div class="st-detail" id="st-created-detail">POST /orders through the gateway.</div>
+          <div class="st-time" id="st-created-time"></div>
+        </div>
+        <div class="stage" data-stage="reserved" data-state="idle">
+          <div class="st-head"><span class="st-icon" aria-hidden="true">2</span><span class="st-name">Stock reserved</span></div>
+          <div class="st-detail" id="st-reserved-detail">Inventory holds the units for 15 minutes (pessimistic row lock).</div>
+          <div class="st-time" id="st-reserved-time"></div>
+        </div>
+        <div class="stage" data-stage="payment" data-state="idle">
+          <div class="st-head"><span class="st-icon" aria-hidden="true">3</span><span class="st-name">Payment processing</span></div>
+          <div class="st-detail" id="st-payment-detail">order.created → payment service (idempotency key <span class="mono">order-&lt;id&gt;</span>).</div>
+          <div class="st-time" id="st-payment-time"></div>
+        </div>
+        <div class="stage" data-stage="settled" data-state="idle">
+          <div class="st-head"><span class="st-icon" aria-hidden="true">4</span><span class="st-name">Settled</span></div>
+          <div class="st-detail" id="st-settled-detail">PAID → stock deducted. CANCELLED → reservations released, stock returned.</div>
+          <div class="st-time" id="st-settled-time"></div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="primary" id="order-again" disabled>Order again</button>
+        <span class="chip"><span class="k">order</span> <span class="v" id="saga-order-id">—</span></span>
+        <span class="chip"><span class="k">X-Request-Id</span> <span class="v" id="saga-rid">—</span></span>
+      </div>
+
+      <h3>What actually happened</h3>
+      <div class="log" id="saga-log" aria-live="polite" role="log"><div><span class="t">--:--</span><span class="m">Pick a product above and press Order to start a saga.</span></div></div>
+      <p class="note">Timings are wall-clock in your browser, measured from the moment the POST was sent. The UI polls <span class="mono">GET /orders/{id}</span> every 800&nbsp;ms — it does not receive events, so “payment processing” is the interval between the last RESERVED poll and the first settled poll, not a payment-service timestamp.</p>
+    </section>
+  </div>
+
+  <div class="grid cols-2">
+
+    <!-- --------------------------------------------------------- cache -->
+    <section class="card" aria-labelledby="h-cache">
+      <h2 id="h-cache">Redis cache: cold vs warm</h2>
+      <p class="hint">Read a product once so it is definitely cached, evict that entry, then read it twice more and compare. The catalog service reports which side served each read in the <span class="mono">X-Cache</span> response header, so the hit/miss labels are measured, not assumed.</p>
+      <div class="row" style="margin-bottom:12px">
+        <label for="cache-product" class="note" style="margin:0">Product</label>
+        <select id="cache-product"></select>
+        <button type="button" id="cache-run">Measure</button>
+      </div>
+      <figure>
+        <figcaption id="cache-caption">No measurement yet.</figcaption>
+        <div id="cache-chart"></div>
+      </figure>
+      <button type="button" class="tbl-toggle" id="cache-table-toggle" aria-expanded="false" hidden>Table</button>
+      <div id="cache-table" hidden></div>
+      <p class="note" id="cache-note">One sample per bar, measured in your browser: it includes the network hop and the gateway, not just Redis vs Postgres. Run it a few times — a single sample is noise, and a cold read is only cold if nothing warmed the key first.</p>
+    </section>
+
+    <!-- ---------------------------------------------------- rate limit -->
+    <section class="card" aria-labelledby="h-rl">
+      <h2 id="h-rl">Rate limiter, on purpose</h2>
+      <p class="hint">The gateway keeps one Redis counter per client IP per minute (fixed window) and answers <span class="mono">429</span> above the limit. This button deliberately spends that budget on <span class="mono">GET /products/1</span>; it stops as soon as the limiter is clearly holding.</p>
+      <div class="row" style="margin-bottom:12px">
+        <button type="button" id="rl-run">Trip the limiter</button>
+        <span class="chip"><span class="k">limit</span> <span class="v" id="rl-limit">—</span> <span class="k">req/min/IP</span></span>
+      </div>
+      <figure>
+        <figcaption id="rl-caption">Not run yet.</figcaption>
+        <div id="rl-chart"></div>
+      </figure>
+      <button type="button" class="tbl-toggle" id="rl-table-toggle" aria-expanded="false" hidden>Table</button>
+      <div id="rl-table" hidden></div>
+      <p class="note" id="rl-note">Everything you did on this page counts against the same window, so the first 429 usually arrives before request number <span id="rl-limit-inline">100</span>. After the burst the other buttons are disabled until the window rolls over, so the demo can't wedge itself.</p>
+    </section>
+  </div>
+
+  <footer class="site">
+    <p><strong>Provenance.</strong> Every number on this page is measured live in your browser against this deployment: latencies from <span class="mono">performance.now()</span>, cache hit/miss from the catalog service's <span class="mono">X-Cache</span> header, stock and order state from the API responses, visitor count from <span class="mono">/api/usage</span> (real counts, deduped per visitor per UTC day, no seeding). Nothing here is pre-recorded.</p>
+    <p><strong>Simulated:</strong> the payment gateway. The payment service flips a weighted coin at a 90% success rate instead of calling a real PSP — that is what produces the CANCELLED path. Everything downstream of that decision (Kafka delivery, compensation, stock release) is real code doing real work.</p>
+    <p>Load-test figures are deliberately absent: none have been measured on this machine. Run <span class="mono">k6 run k6/load-test.js</span> yourself and record the hardware.</p>
+  </footer>
+
+</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var POLL_MS = 800;
+  var POLL_TIMEOUT_MS = 40000;
+
+  var state = {
+    mode: { demo: false, kafkaSaga: true, cacheMetrics: true, rateLimit: true, rateLimitPerMinute: 0 },
+    products: [],
+    stock: {},
+    lastRequestId: null,
+    lastOrderProductId: null,
+    lastOrderQty: 1,
+    cooldownUntil: 0,
+    busy: false,
+    cache: null,
+    rl: null
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = String(text); }
+    return n;
+  }
+  function fmtMoney(v) {
+    var n = Number(v);
+    if (!isFinite(n)) { return "—"; }
+    try {
+      return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
+    } catch (e) {
+      return "₹" + n.toFixed(0);
+    }
+  }
+  function fmtMs(ms) { return (Math.round(ms * 10) / 10).toFixed(1) + " ms"; }
+  function clock() {
+    var d = new Date();
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") + ":" + String(d.getSeconds()).padStart(2, "0");
+  }
+
+  /* ------------------------------------------------------------- theme */
+  var themeToggle = $("theme-toggle");
+  function currentTheme() {
+    var explicit = document.documentElement.getAttribute("data-theme");
+    if (explicit) { return explicit; }
+    return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  }
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+    themeToggle.textContent = t === "dark" ? "Light" : "Dark";
+    themeToggle.setAttribute("aria-pressed", t === "dark" ? "true" : "false");
+    try { localStorage.setItem("flashcart_theme", t); } catch (e) { /* private mode */ }
+    if (state.cache) { renderCache(); }
+    if (state.rl) { renderRateLimit(); }
+  }
+  try {
+    var saved = localStorage.getItem("flashcart_theme");
+    if (saved === "dark" || saved === "light") { document.documentElement.setAttribute("data-theme", saved); }
+  } catch (e) { /* ignore */ }
+  applyTheme(currentTheme());
+  themeToggle.addEventListener("click", function () { applyTheme(currentTheme() === "dark" ? "light" : "dark"); });
+
+  /* ------------------------------------------------------------- fetch */
+  // One place for every call so the request id, 429s and errors are handled
+  // identically wherever they happen.
+  function api(path, options) {
+    var opts = options || {};
+    var started = performance.now();
+    return fetch(path, opts).then(function (res) {
+      var elapsed = performance.now() - started;
+      var rid = res.headers.get("X-Request-Id");
+      if (rid) { setRequestId(rid); }
+      if (res.status === 429) {
+        noteRateLimited();
+      }
+      return res.text().then(function (text) {
+        var body = null;
+        if (text) {
+          try { body = JSON.parse(text); } catch (e) { body = text; }
+        }
+        return { ok: res.ok, status: res.status, body: body, ms: elapsed, headers: res.headers, requestId: rid };
+      });
+    });
+  }
+
+  function setRequestId(rid) {
+    state.lastRequestId = rid;
+    $("chip-rid").textContent = rid.length > 8 ? rid.slice(0, 8) + "…" : rid;
+    $("chip-rid").title = rid;
+  }
+
+  function noteRateLimited() {
+    if (Date.now() < state.cooldownUntil) { return; }
+    startCooldown("A request was rejected with 429 by the gateway's per-IP limiter.");
+  }
+
+  /* --------------------------------------------------------- cooldown */
+  var cooldownTimer = null;
+  function startCooldown(reason) {
+    // Fixed window = one minute, keyed on the server clock. The client can only
+    // approximate when it rolls over, which the copy says out loud.
+    var now = new Date();
+    state.cooldownUntil = now.getTime() + (60 - now.getSeconds()) * 1000 + 500;
+    $("ratelimit-banner").hidden = false;
+    tickCooldown(reason);
+    if (cooldownTimer) { clearInterval(cooldownTimer); }
+    cooldownTimer = setInterval(function () { tickCooldown(reason); }, 500);
+    syncDisabled();
+  }
+  function tickCooldown(reason) {
+    var left = Math.max(0, Math.ceil((state.cooldownUntil - Date.now()) / 1000));
+    if (left <= 0) {
+      clearInterval(cooldownTimer);
+      cooldownTimer = null;
+      state.cooldownUntil = 0;
+      $("ratelimit-banner").hidden = true;
+      syncDisabled();
+      return;
+    }
+    $("ratelimit-banner-text").textContent = reason +
+      " Ordering and cache measurement are paused for about " + left + " s, until this IP's one-minute window rolls over on the server (your clock and the server's may differ by a second or two).";
+  }
+
+  function syncDisabled() {
+    var cooling = Date.now() < state.cooldownUntil;
+    var block = cooling || state.busy;
+    $("cache-run").disabled = block || !state.mode.cacheMetrics;
+    $("rl-run").disabled = block || !state.mode.rateLimit;
+    $("order-again").disabled = block || state.lastOrderProductId === null;
+    var buttons = document.querySelectorAll("button[data-order-btn]");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = block || buttons[i].getAttribute("data-out-of-stock") === "true";
+    }
+  }
+
+  /* ------------------------------------------------------------- usage */
+  (function usage() {
+    var key = "visitor_id";
+    var id;
+    try {
+      id = localStorage.getItem(key);
+      if (!id) {
+        id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
+        localStorage.setItem(key, id);
+      }
+    } catch (e) {
+      id = String(Date.now()) + Math.random().toString(16).slice(2);
+    }
+    state.visitorId = id;
+    fetch("/api/usage/visit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visitor_id: id })
+    }).then(function (r) {
+      if (!r.ok) { throw new Error("usage " + r.status); }
+      return r.json();
+    }).then(function (d) {
+      $("usage-count").textContent = d.unique_visitors;
+      $("usage-word").textContent = d.unique_visitors === 1 ? "visitor" : "visitors";
+      $("usage-badge").hidden = false;
+      showOrderCount(d);
+    }).catch(function () {
+      var badge = $("usage-badge");
+      if (badge) { badge.hidden = true; }   // never show a fake number on failure
+    });
+  })();
+
+  function showOrderCount(usage) {
+    if (!usage || !usage.events) { return; }
+    var n = usage.events.order_placed;
+    if (typeof n === "number" && n > 0) {
+      $("chip-orders-n").textContent = n;
+      $("chip-orders").hidden = false;
+    }
+  }
+
+  function recordEvent(name) {
+    fetch("/api/usage/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name, visitor_id: state.visitorId })
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) { showOrderCount(d); } })
+      .catch(function () { /* the counter is not important enough to surface */ });
+  }
+
+  /* -------------------------------------------------------------- mode */
+  function loadMode() {
+    return api("/api/mode").then(function (r) {
+      if (r.ok && r.body && typeof r.body === "object") {
+        state.mode = r.body;
+      }
+      $("rl-limit").textContent = state.mode.rateLimitPerMinute || "—";
+      $("rl-limit-inline").textContent = state.mode.rateLimitPerMinute || "the limit";
+      if (state.mode.demo) {
+        $("mode-banner").hidden = false;
+        $("mode-banner-text").textContent =
+          "This deployment answers /products, /inventory and /orders from in-memory objects inside the gateway JVM. There is no Postgres, no Redis and no Kafka: the payment outcome is a coin flip in the stub, the saga stages below are timings of that stub, and the cache and rate-limiter panels are switched off because there is nothing real to measure. Run docker-compose up for the real thing.";
+        $("cache-run").disabled = true;
+        $("cache-caption").textContent = "Unavailable in demo mode: no Redis behind this deployment.";
+        $("rl-run").disabled = true;
+        $("rl-caption").textContent = "Unavailable in demo mode: these requests never leave the gateway, so the per-IP limiter is not on their path.";
+        $("catalog-note").textContent = "Demo mode: catalog and stock come from in-memory stubs seeded with the same five products as init-db.sql.";
+        $("catalog-hint").textContent = "Served by in-memory stubs in the gateway JVM: no catalog service, no Postgres full-text search, no Redis cache behind these reads.";
+        $("saga-hint").textContent = "Demo mode: this pipeline is a stub inside the gateway settling its own order after a short delay at the same 90% success rate. No order service, no Kafka, no payment service. The stage names are kept so the shape of the real saga is still visible; the timings are the stub's, not the system's.";
+        resetPipeline();
+      }
+    }).catch(function () { /* keep defaults */ });
+  }
+
+  function loadHealth() {
+    return api("/healthz").then(function (r) {
+      $("chip-health").textContent = r.ok ? "healthy" : ("status " + r.status);
+    }).catch(function () { $("chip-health").textContent = "unreachable"; });
+  }
+
+  /* ----------------------------------------------------------- catalog */
+  function loadProducts(query) {
+    var path = query ? ("/products/search?q=" + encodeURIComponent(query)) : "/products?page=0&size=20";
+    return api(path).then(function (r) {
+      if (!r.ok) {
+        renderProductsError(r);
+        return;
+      }
+      var list = Array.isArray(r.body) ? r.body : (r.body && r.body.content) || [];
+      state.products = list;
+      renderProducts(list, query);
+      fillCacheSelect(list);
+      list.forEach(function (p) { loadStock(p.id); });
+    }).catch(function (e) {
+      renderProductsError({ status: 0, body: String(e) });
+    });
+  }
+
+  function renderProductsError(r) {
+    var box = $("products");
+    box.innerHTML = "";
+    var msg = r.status === 429
+      ? "The gateway rate-limited this request (429). Wait for the window to roll over."
+      : ("Could not load the catalog (status " + r.status + "). Is the catalog service up?");
+    box.appendChild(el("p", "note", msg));
+  }
+
+  function renderProducts(list, query) {
+    var box = $("products");
+    box.innerHTML = "";
+    if (!list.length) {
+      box.appendChild(el("p", "note", query ? ("No product matches “" + query + "”.") : "The catalog is empty."));
+      return;
+    }
+    list.forEach(function (p) {
+      var card = el("div", "product");
+      card.appendChild(el("div", "name", p.name));
+      card.appendChild(el("div", "cat", p.category || ""));
+      card.appendChild(el("div", "price", fmtMoney(p.price)));
+      if (p.description) { card.appendChild(el("div", "desc", p.description)); }
+
+      var stock = el("div", "stock");
+      stock.id = "stock-" + p.id;
+      stock.appendChild(el("span", "sq"));
+      stock.appendChild(el("span", null, "stock —"));
+      card.appendChild(stock);
+
+      var actions = el("div", "actions");
+      var qty = document.createElement("input");
+      qty.type = "number";
+      qty.min = "1";
+      qty.max = "5";
+      qty.value = "1";
+      qty.id = "qty-" + p.id;
+      qty.setAttribute("aria-label", "Quantity of " + p.name);
+      actions.appendChild(qty);
+
+      var btn = el("button", "primary", "Order");
+      btn.type = "button";
+      btn.setAttribute("data-order-btn", "true");
+      btn.setAttribute("data-product-id", String(p.id));
+      btn.addEventListener("click", function () {
+        var q = parseInt(qty.value, 10);
+        placeOrder(p.id, isFinite(q) && q > 0 ? q : 1);
+      });
+      actions.appendChild(btn);
+      card.appendChild(actions);
+      box.appendChild(card);
+    });
+    syncDisabled();
+  }
+
+  function loadStock(productId) {
+    return api("/inventory/" + productId).then(function (r) {
+      if (!r.ok) { return null; }
+      state.stock[productId] = r.body;
+      paintStock(productId);
+      return r.body;
+    }).catch(function () { return null; });
+  }
+
+  function paintStock(productId) {
+    var node = $("stock-" + productId);
+    var s = state.stock[productId];
+    if (!node || !s) { return; }
+    node.className = "stock" + (s.available === 0 ? " out" : (s.available <= 5 ? " low" : ""));
+    node.innerHTML = "";
+    node.appendChild(el("span", "sq"));
+    var label = s.available + " available";
+    if (s.reserved > 0) { label += " · " + s.reserved + " reserved"; }
+    node.appendChild(el("span", null, label));
+    var btn = document.querySelector('button[data-product-id="' + productId + '"]');
+    if (btn) {
+      btn.setAttribute("data-out-of-stock", s.available === 0 ? "true" : "false");
+    }
+    syncDisabled();
+  }
+
+  $("search-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    loadProducts($("search-input").value.trim());
+  });
+  $("search-clear").addEventListener("click", function () {
+    $("search-input").value = "";
+    loadProducts("");
+  });
+
+  /* -------------------------------------------------------------- saga */
+  var STAGES = ["created", "reserved", "payment", "settled"];
+
+  function setStage(name, stateName, detail, time) {
+    var node = document.querySelector('.stage[data-stage="' + name + '"]');
+    if (!node) { return; }
+    node.setAttribute("data-state", stateName);
+    if (detail !== undefined && detail !== null) { $("st-" + name + "-detail").textContent = detail; }
+    if (time !== undefined && time !== null) { $("st-" + name + "-time").textContent = time; }
+  }
+
+  function resetPipeline() {
+    setStage("created", "idle", "POST /orders through the gateway.", "");
+    setStage("reserved", "idle", "Inventory holds the units for 15 minutes (pessimistic row lock).", "");
+    setStage("payment", "idle", state.mode.demo
+      ? "Simulated settlement inside the gateway stub (no Kafka, no payment service)."
+      : "order.created → payment service (idempotency key order-<id>).", "");
+    setStage("settled", "idle", "PAID → stock deducted. CANCELLED → reservations released, stock returned.", "");
+    outcome("idle", "no order yet");
+  }
+
+  function outcome(kind, text) {
+    var node = $("saga-outcome");
+    node.setAttribute("data-kind", kind);
+    $("saga-outcome-text").textContent = text;
+  }
+
+  function log(msg, cls) {
+    var box = $("saga-log");
+    var line = el("div");
+    line.appendChild(el("span", "t", clock()));
+    var m = el("span", "m" + (cls ? " " + cls : ""));
+    m.innerHTML = msg;
+    line.appendChild(m);
+    box.appendChild(line);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function clearLog() { $("saga-log").innerHTML = ""; }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+
+  function placeOrder(productId, quantity) {
+    if (state.busy || Date.now() < state.cooldownUntil) { return; }
+    state.busy = true;
+    state.lastOrderProductId = productId;
+    state.lastOrderQty = quantity;
+    syncDisabled();
+    clearLog();
+    resetPipeline();
+
+    var product = null;
+    state.products.forEach(function (p) { if (p.id === productId) { product = p; } });
+    var stockBefore = state.stock[productId] ? state.stock[productId].available : null;
+
+    var t0 = performance.now();
+    setStage("created", "active", "POST /orders …", "");
+    log("<b>POST /orders</b> " + esc(JSON.stringify({ userId: userId(), items: [{ productId: productId, quantity: quantity }] })));
+
+    api("/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: userId(), items: [{ productId: productId, quantity: quantity }] })
+    }).then(function (r) {
+      var dt = performance.now() - t0;
+      if (r.status === 429) {
+        setStage("created", "failed", "429 from the gateway's rate limiter.", fmtMs(dt));
+        outcome("cancelled", "rate limited");
+        log("<b>429 Too Many Requests</b> — the per-IP window is spent; no order was created.", "err");
+        state.busy = false;
+        syncDisabled();
+        return;
+      }
+      if (!r.ok) {
+        var reason = (r.body && (r.body.message || r.body.error)) || ("status " + r.status);
+        setStage("created", "failed", "Rejected: " + reason, fmtMs(dt));
+        outcome("cancelled", "order rejected");
+        log("<b>" + r.status + "</b> " + esc(reason) + (r.status === 409 ? " — insufficient stock is a correct business outcome, not a bug." : ""), "err");
+        state.busy = false;
+        syncDisabled();
+        return;
+      }
+
+      var order = r.body;
+      $("saga-order-id").textContent = String(order.id).slice(0, 8) + "…";
+      $("saga-order-id").title = order.id;
+      if (r.requestId) {
+        $("saga-rid").textContent = r.requestId.slice(0, 8) + "…";
+        $("saga-rid").title = r.requestId + " — grep the service logs for [rid:" + r.requestId + "]";
+      } else {
+        $("saga-rid").textContent = "not assigned";
+        $("saga-rid").title = "The gateway only assigns X-Request-Id to requests it routes to a downstream service.";
+      }
+
+      setStage("created", "done", "201 Created · order " + String(order.id).slice(0, 8) + "… · " + fmtMoney(order.totalAmount), fmtMs(dt));
+      log("<b>201 Created</b> order <span class=\"mono\">" + esc(order.id) + "</span>, total " + esc(fmtMoney(order.totalAmount)) +
+          (r.requestId ? ", X-Request-Id <span class=\"mono\">" + esc(r.requestId) + "</span>" : ""));
+
+      // The POST only returns once the order service has reserved stock over
+      // REST, so by the time we see 201 both stage 1 and stage 2 are already
+      // facts, not guesses.
+      setStage("reserved", "done",
+        (order.status === "RESERVED" ? "RESERVED" : order.status) + " · " + quantity + " × " + (product ? product.name : ("product " + productId)) +
+        (stockBefore !== null ? " · was " + stockBefore + " available" : ""), fmtMs(dt));
+      log("Order status on creation: <b>" + esc(order.status) + "</b> — stock was reserved synchronously over REST before the response returned.");
+
+      setStage("payment", "active", "Waiting for payment.success / payment.failed over Kafka…", "");
+      outcome("idle", "settling…");
+      recordEvent("order_placed");
+      loadStock(productId);
+      pollOrder(order.id, t0, productId, quantity, product, stockBefore);
+    }).catch(function (e) {
+      setStage("created", "failed", "Network error", "");
+      outcome("cancelled", "request failed");
+      log("Request failed: " + esc(String(e)), "err");
+      state.busy = false;
+      syncDisabled();
+    });
+  }
+
+  function userId() {
+    // No auth in this demo; a stable pseudo-user keeps /orders/user/{id} useful.
+    try {
+      var v = localStorage.getItem("flashcart_user");
+      if (!v) {
+        v = String(1 + Math.floor(Math.random() * 1000));
+        localStorage.setItem("flashcart_user", v);
+      }
+      return parseInt(v, 10);
+    } catch (e) {
+      return 1;
+    }
+  }
+
+  function pollOrder(orderId, t0, productId, quantity, product, stockBefore) {
+    var polls = 0;
+    var lastReservedAt = performance.now();
+
+    function step() {
+      polls += 1;
+      api("/orders/" + orderId).then(function (r) {
+        var dt = performance.now() - t0;
+        if (r.status === 429) {
+          log("poll #" + polls + " → <b>429</b>, the limiter is holding; the saga is still settling server-side.", "err");
+          schedule();
+          return;
+        }
+        if (!r.ok) {
+          log("poll #" + polls + " → status " + r.status, "err");
+          schedule();
+          return;
+        }
+        var status = r.body && r.body.status;
+        if (status === "RESERVED") {
+          lastReservedAt = performance.now();
+          setStage("payment", "active", "Still RESERVED after " + polls + " poll" + (polls === 1 ? "" : "s") + " — payment has not answered yet.", fmtMs(dt));
+          if (polls === 1 || polls % 3 === 0) {
+            log("poll #" + polls + " → <b>RESERVED</b> (" + esc(fmtMs(dt)) + " since POST)");
+          }
+          schedule();
+          return;
+        }
+        if (status === "PAID" || status === "CANCELLED") {
+          finish(status, dt, polls, lastReservedAt);
+          return;
+        }
+        log("poll #" + polls + " → <b>" + esc(String(status)) + "</b>");
+        schedule();
+      }).catch(function (e) {
+        log("poll #" + polls + " failed: " + esc(String(e)), "err");
+        schedule();
+      });
+    }
+
+    function schedule() {
+      if (performance.now() - t0 > POLL_TIMEOUT_MS) {
+        setStage("payment", "failed", "Gave up after " + Math.round(POLL_TIMEOUT_MS / 1000) + " s of polling.", "");
+        outcome("cancelled", "no settlement observed");
+        log("Stopped polling after " + Math.round(POLL_TIMEOUT_MS / 1000) + " s. The order is still RESERVED as far as this page can see — check the order and payment service logs.", "err");
+        state.busy = false;
+        syncDisabled();
+        return;
+      }
+      setTimeout(step, REDUCED ? Math.max(POLL_MS, 800) : POLL_MS);
+    }
+
+    function finish(status, dt, polls, lastReservedAt) {
+      var paid = status === "PAID";
+      var windowText = "settled between the previous poll and this one (≤ " + Math.round(performance.now() - lastReservedAt) + " ms window)";
+      var actor = state.mode.demo ? "the in-memory stub" : "the order service";
+      setStage("payment", paid ? "done" : "failed", state.mode.demo
+        ? (paid ? "Stub settled the order as paid · " : "Stub settled the order as declined · ") + windowText
+        : (paid ? "payment.success consumed by the order service · " : "payment.failed: the simulated gateway declined · ") + windowText,
+        fmtMs(dt));
+      setStage("settled", paid ? "done" : "failed",
+        paid
+          ? "PAID · inventory deducted for order " + String(orderId).slice(0, 8) + "…"
+          : "CANCELLED · reservations released, stock returned to the pool",
+        fmtMs(dt));
+      outcome(paid ? "paid" : "cancelled", paid ? "PAID" : "CANCELLED (compensated)");
+      log("poll #" + polls + " → <b>" + status + "</b> after " + esc(fmtMs(dt)) +
+        (paid
+          ? " — " + actor + " settled it as paid and deducted stock."
+          : " — the payment gateway declined (simulated, ~10% of orders). " + actor.charAt(0).toUpperCase() + actor.slice(1) +
+            " released the reservation and set CANCELLED. This is the compensating transaction, and it is the interesting half."));
+
+      loadStock(productId).then(function (after) {
+        if (!after) { return; }
+        var delta = (stockBefore === null) ? null : after.available - stockBefore;
+        var line = "Stock for " + esc(product ? product.name : ("product " + productId)) + " now <b>" + after.available + " available</b>, " + after.reserved + " reserved";
+        if (delta !== null) {
+          line += " (" + (delta === 0 ? "unchanged" : (delta > 0 ? "+" : "") + delta) + " vs before the order)";
+        }
+        line += paid
+          ? " — the " + quantity + " unit" + (quantity === 1 ? "" : "s") + " left the warehouse."
+          : " — the reservation was returned, so availability is back where it started.";
+        log(line);
+        if (!paid && !state.mode.demo) {
+          log("Cache note: the inventory.updated event that released the stock also evicts this product from the Redis cache, so the next catalog read of it is a genuine miss.");
+        }
+      });
+
+      state.busy = false;
+      syncDisabled();
+    }
+
+    schedule();
+  }
+
+  $("order-again").addEventListener("click", function () {
+    if (state.lastOrderProductId !== null) {
+      placeOrder(state.lastOrderProductId, state.lastOrderQty);
+    }
+  });
+
+  /* ------------------------------------------------------------- cache */
+  function fillCacheSelect(list) {
+    var sel = $("cache-product");
+    var previous = sel.value;
+    sel.innerHTML = "";
+    list.forEach(function (p) {
+      var o = document.createElement("option");
+      o.value = String(p.id);
+      o.textContent = p.name;
+      sel.appendChild(o);
+    });
+    if (previous) { sel.value = previous; }
+  }
+
+  $("cache-run").addEventListener("click", function () {
+    var id = parseInt($("cache-product").value, 10);
+    if (!isFinite(id)) { return; }
+    state.busy = true;
+    syncDisabled();
+    $("cache-caption").textContent = "Measuring…";
+
+    // Read once first, so the key is definitely in Redis and the eviction that
+    // follows is a real eviction rather than a no-op.
+    api("/products/" + id).then(function () {
+      return api("/products/" + id + "/cache", { method: "DELETE" });
+    }).then(function (evict) {
+      var evicted = evict.ok && evict.body && evict.body.evicted === true;
+      return api("/products/" + id).then(function (cold) {
+        return api("/products/" + id).then(function (warm) {
+          state.cache = {
+            productId: id,
+            evicted: evicted,
+            evictStatus: evict.status,
+            cold: { ms: cold.ms, cache: cold.headers.get("X-Cache"), status: cold.status },
+            warm: { ms: warm.ms, cache: warm.headers.get("X-Cache"), status: warm.status },
+            at: new Date()
+          };
+          renderCache();
+        });
+      });
+    }).catch(function (e) {
+      $("cache-caption").textContent = "Measurement failed: " + String(e);
+    }).then(function () {
+      state.busy = false;
+      syncDisabled();
+    });
+  });
+
+  function renderCache() {
+    var c = state.cache;
+    if (!c) { return; }
+    var box = $("cache-chart");
+    var cap = $("cache-caption");
+
+    if (c.cold.status === 429 || c.warm.status === 429) {
+      cap.textContent = "Rate limited mid-measurement (429) — the numbers would be meaningless, so none are shown.";
+      box.innerHTML = "";
+      return;
+    }
+    if (!c.cold.cache && !c.warm.cache) {
+      cap.textContent = "This deployment did not send an X-Cache header, so there is nothing honest to plot.";
+      box.innerHTML = "";
+      return;
+    }
+
+    var rows = [
+      { label: "1st read", ms: c.cold.ms, cache: c.cold.cache || "unknown" },
+      { label: "2nd read", ms: c.warm.ms, cache: c.warm.cache || "unknown" }
+    ];
+    var max = Math.max(rows[0].ms, rows[1].ms, 1);
+    var W = 460, rowH = 46, padL = 78, padR = 92, H = rows.length * rowH + 26;
+    var innerW = W - padL - padR;
+    var css = getComputedStyle(document.querySelector(".viz-root"));
+    var colMiss = css.getPropertyValue("--series-2").trim();
+    var colHit = css.getPropertyValue("--series-1").trim();
+    var grid = css.getPropertyValue("--border").trim();
+    var muted = css.getPropertyValue("--text-muted").trim();
+    var textCol = css.getPropertyValue("--text-primary").trim();
+
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="img" aria-label="Round-trip time of the first and second read">';
+    // baseline
+    svg += '<line x1="' + padL + '" y1="6" x2="' + padL + '" y2="' + (rows.length * rowH + 6) + '" stroke="' + grid + '" stroke-width="1"/>';
+    rows.forEach(function (r, i) {
+      var y = 12 + i * rowH;
+      var w = Math.max(2, (r.ms / max) * innerW);
+      var col = (r.cache === "HIT") ? colHit : colMiss;
+      svg += '<text x="' + (padL - 10) + '" y="' + (y + 18) + '" text-anchor="end" font-size="12.5" fill="' + muted + '">' + r.label + '</text>';
+      svg += '<rect x="' + padL + '" y="' + y + '" width="' + w + '" height="26" rx="4" fill="' + col + '"><title>' + r.label + ': ' + fmtMs(r.ms) + ', X-Cache ' + r.cache + '</title></rect>';
+      svg += '<text x="' + (padL + w + 8) + '" y="' + (y + 18) + '" font-size="12.5" fill="' + textCol + '" style="font-variant-numeric:tabular-nums">' + fmtMs(r.ms) + '</text>';
+      svg += '<text x="' + (padL + w + 8) + '" y="' + (y + 32) + '" font-size="11" fill="' + muted + '">X-Cache: ' + r.cache + '</text>';
+    });
+    svg += '</svg>';
+    box.innerHTML = svg;
+
+    var legend = '<div class="legend"><span><i style="background:' + colMiss + '"></i>MISS — served from Postgres</span><span><i style="background:' + colHit + '"></i>HIT — served from Redis</span></div>';
+    box.insertAdjacentHTML("beforeend", legend);
+
+    var faster = c.cold.ms > 0 ? (c.cold.ms / Math.max(c.warm.ms, 0.01)) : 0;
+    var parts = [];
+    parts.push(c.evicted
+      ? "Key warmed, then evicted, so the 1st read below had to go to Postgres."
+      : "The evict call reported nothing cached (status " + c.evictStatus + "), so the 1st read was not necessarily cold.");
+    if (c.cold.cache === "MISS" && c.warm.cache === "HIT") {
+      parts.push("Measured: MISS " + fmtMs(c.cold.ms) + " then HIT " + fmtMs(c.warm.ms) + " — " + (faster >= 1 ? faster.toFixed(1) + "× faster" : (1 / faster).toFixed(1) + "× slower") + " on this single pair of samples.");
+    } else if (c.cold.cache === "HIT") {
+      parts.push("Both reads were HITs — something warmed the key between the eviction and the read. Run it again.");
+    } else {
+      parts.push("Observed X-Cache: " + c.cold.cache + " then " + c.warm.cache + ".");
+    }
+    cap.textContent = parts.join(" ");
+
+    $("cache-table-toggle").hidden = false;
+    $("cache-table").innerHTML =
+      '<table><caption class="note" style="text-align:left;margin-bottom:6px">Same data as the chart. Product ' + c.productId + ', measured ' + c.at.toLocaleTimeString() + '.</caption>' +
+      '<thead><tr><th>read</th><th class="n">round trip</th><th>X-Cache</th><th class="n">HTTP</th></tr></thead><tbody>' +
+      '<tr><td>1st (after eviction)</td><td class="n">' + fmtMs(c.cold.ms) + '</td><td>' + (c.cold.cache || "—") + '</td><td class="n">' + c.cold.status + '</td></tr>' +
+      '<tr><td>2nd</td><td class="n">' + fmtMs(c.warm.ms) + '</td><td>' + (c.warm.cache || "—") + '</td><td class="n">' + c.warm.status + '</td></tr>' +
+      '</tbody></table>';
+  }
+
+  $("cache-table-toggle").addEventListener("click", function () {
+    var t = $("cache-table");
+    t.hidden = !t.hidden;
+    this.setAttribute("aria-expanded", t.hidden ? "false" : "true");
+    this.textContent = t.hidden ? "Table" : "Hide table";
+  });
+
+  /* -------------------------------------------------------- rate limit */
+  $("rl-run").addEventListener("click", function () {
+    var limit = Number(state.mode.rateLimitPerMinute) || 100;
+    var maxRequests = Math.min(limit + 30, 200);   // enough to cross the line, never a flood
+    var sent = 0, ok = 0, limited = 0, other = 0, firstLimitedAt = null, retryAfter = null;
+    var consecutive = 0;
+    var stopped = false;
+    var t0 = performance.now();
+
+    state.busy = true;
+    syncDisabled();
+    $("rl-caption").textContent = "Firing…";
+
+    function one() {
+      if (stopped || sent >= maxRequests) { return Promise.resolve(); }
+      sent += 1;
+      var index = sent;
+      return fetch("/products/1", { method: "GET" }).then(function (res) {
+        if (res.status === 429) {
+          limited += 1;
+          consecutive += 1;
+          if (firstLimitedAt === null) { firstLimitedAt = index; }
+          if (retryAfter === null) { retryAfter = res.headers.get("Retry-After"); }
+          // Stop as soon as the limiter is clearly holding: no point hammering.
+          if (consecutive >= 15) { stopped = true; }
+        } else if (res.ok) {
+          ok += 1;
+          consecutive = 0;
+        } else {
+          other += 1;
+          consecutive = 0;
+        }
+        return res.text();
+      }).then(function () { return one(); });
+    }
+
+    // Six in flight: fast enough to cross the window, gentle enough not to
+    // saturate anything.
+    var lanes = [];
+    for (var i = 0; i < 6; i++) { lanes.push(one()); }
+    Promise.all(lanes).then(function () {
+      state.rl = {
+        sent: sent, ok: ok, limited: limited, other: other,
+        firstLimitedAt: firstLimitedAt, retryAfter: retryAfter,
+        limit: limit, ms: performance.now() - t0, at: new Date()
+      };
+      renderRateLimit();
+      state.busy = false;
+      if (limited > 0) {
+        startCooldown("Sent " + sent + " requests to /products/1; " + limited + " came back 429.");
+      } else {
+        syncDisabled();
+      }
+    }).catch(function (e) {
+      $("rl-caption").textContent = "Burst failed: " + String(e);
+      state.busy = false;
+      syncDisabled();
+    });
+  });
+
+  function renderRateLimit() {
+    var r = state.rl;
+    if (!r) { return; }
+    var css = getComputedStyle(document.querySelector(".viz-root"));
+    var colOk = css.getPropertyValue("--series-1").trim();
+    var col429 = css.getPropertyValue("--critical").trim();
+    var colOther = css.getPropertyValue("--series-4").trim();
+    var muted = css.getPropertyValue("--text-muted").trim();
+    var textCol = css.getPropertyValue("--text-primary").trim();
+    var surface = css.getPropertyValue("--surface-1").trim();
+
+    var W = 460, H = 96, padL = 4, padR = 4, barY = 18, barH = 30;
+    var innerW = W - padL - padR;
+    var total = Math.max(1, r.sent);
+    var segs = [
+      { label: "200 OK", n: r.ok, col: colOk },
+      { label: "429", n: r.limited, col: col429 },
+      { label: "other", n: r.other, col: colOther }
+    ];
+    var x = padL;
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="img" aria-label="Responses to the burst by status code">';
+    segs.forEach(function (s) {
+      if (s.n <= 0) { return; }
+      var w = (s.n / total) * innerW;
+      svg += '<rect x="' + x + '" y="' + barY + '" width="' + Math.max(1, w - 2) + '" height="' + barH + '" rx="4" fill="' + s.col + '" stroke="' + surface + '" stroke-width="2"><title>' + s.label + ': ' + s.n + ' of ' + r.sent + '</title></rect>';
+      if (w > 44) {
+        svg += '<text x="' + (x + w / 2 - 1) + '" y="' + (barY + barH / 2 + 4) + '" text-anchor="middle" font-size="12" fill="#ffffff" style="font-variant-numeric:tabular-nums">' + s.n + '</text>';
+      }
+      x += w;
+    });
+    svg += '<text x="' + padL + '" y="12" font-size="11.5" fill="' + muted + '">' + r.sent + ' requests to /products/1 in ' + Math.round(r.ms) + ' ms</text>';
+    if (r.firstLimitedAt !== null) {
+      var markX = padL + ((r.firstLimitedAt - 1) / total) * innerW;
+      svg += '<line x1="' + markX + '" y1="' + (barY - 5) + '" x2="' + markX + '" y2="' + (barY + barH + 5) + '" stroke="' + textCol + '" stroke-width="2"/>';
+      svg += '<text x="' + Math.min(markX + 6, W - 150) + '" y="' + (barY + barH + 20) + '" font-size="11.5" fill="' + textCol + '">first 429 at request #' + r.firstLimitedAt + '</text>';
+    }
+    svg += '</svg>';
+    var box = $("rl-chart");
+    box.innerHTML = svg;
+    box.insertAdjacentHTML("beforeend",
+      '<div class="legend"><span><i style="background:' + colOk + '"></i>200 OK</span><span><i style="background:' + col429 + '"></i>429 Too Many Requests</span>' +
+      (r.other > 0 ? '<span><i style="background:' + colOther + '"></i>other status</span>' : '') + '</div>');
+
+    var cap;
+    if (r.limited > 0) {
+      cap = r.limited + " of " + r.sent + " requests were rejected with 429, first at request #" + r.firstLimitedAt +
+        ". The configured limit is " + r.limit + " per IP per minute" +
+        (r.firstLimitedAt < r.limit ? " — it tripped earlier than that because everything else this page did counted against the same window." : ".") +
+        (r.retryAfter ? " Retry-After: " + r.retryAfter + " s." : "");
+    } else {
+      cap = "No 429 in " + r.sent + " requests. Either the window had just rolled over, or Redis is unreachable and the limiter is failing open by design (availability over strict limiting).";
+    }
+    $("rl-caption").textContent = cap;
+
+    $("rl-table-toggle").hidden = false;
+    $("rl-table").innerHTML =
+      '<table><caption class="note" style="text-align:left;margin-bottom:6px">Same data as the chart, ' + r.at.toLocaleTimeString() + '.</caption>' +
+      '<thead><tr><th>outcome</th><th class="n">responses</th></tr></thead><tbody>' +
+      '<tr><td>200 OK</td><td class="n">' + r.ok + '</td></tr>' +
+      '<tr><td>429 Too Many Requests</td><td class="n">' + r.limited + '</td></tr>' +
+      '<tr><td>other</td><td class="n">' + r.other + '</td></tr>' +
+      '<tr><td>total sent</td><td class="n">' + r.sent + '</td></tr>' +
+      '<tr><td>first 429 at request #</td><td class="n">' + (r.firstLimitedAt === null ? "—" : r.firstLimitedAt) + '</td></tr>' +
+      '<tr><td>elapsed</td><td class="n">' + Math.round(r.ms) + ' ms</td></tr>' +
+      '</tbody></table>';
+  }
+
+  $("rl-table-toggle").addEventListener("click", function () {
+    var t = $("rl-table");
+    t.hidden = !t.hidden;
+    this.setAttribute("aria-expanded", t.hidden ? "false" : "true");
+    this.textContent = t.hidden ? "Table" : "Hide table";
+  });
+
+  /* -------------------------------------------------------------- boot */
+  loadMode().then(loadHealth).then(function () { return loadProducts(""); });
+})();
+</script>
+</body>
+</html>

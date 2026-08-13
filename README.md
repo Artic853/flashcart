@@ -4,6 +4,46 @@
 
 A 5-service e-commerce backend modeled on Flipkart-style architecture: product catalog, inventory with reservations, saga-orchestrated orders, idempotent payments, and an API gateway — built with Java 21, Spring Boot 3, Kafka, Redis, and PostgreSQL.
 
+## Live demo
+
+The API gateway also serves a storefront UI as a static resource, so the page
+and the API share an origin. Start the stack and open
+**<http://localhost:8080/>**:
+
+```bash
+docker-compose up --build     # then http://localhost:8080/
+```
+
+![FlashCart storefront: catalog, a settled saga, and a cold-vs-warm cache measurement](docs/demo.png)
+
+From the page you can browse the seeded catalog with full-text search, see live
+stock, place an order and **watch the saga settle** through
+created → reserved → payment → `PAID` or `CANCELLED` (with the compensating
+release spelled out), read the `X-Request-Id` the gateway assigned so you can
+grep it out of the service logs, measure a cold vs warm catalog read, and trip
+the per-IP rate limiter on purpose to see the 429s.
+
+Every number on the page is measured live in the browser — latencies from
+`performance.now()`, cache hit/miss from the catalog service's `X-Cache`
+response header, stock and order state from the API responses, and the visitor
+badge from a real counter (`/api/usage`) that starts at zero and dedupes on
+(visitor, UTC day). The only simulated thing is the payment gateway itself,
+which is labelled as simulated on screen.
+
+*(The screenshot above was captured against a stub of the gateway's JSON API
+during development, because the machine it was taken on had no Docker daemon.
+The layout and copy are the real page; the numbers in it are that stub's.)*
+
+No hosted demo link: five JVM services plus Kafka, Postgres and Redis do not
+fit a free tier. **[DEPLOY.md](DEPLOY.md)** covers the compose path, a Render
+blueprint with honest costs, and a single-JVM `demo` profile
+(`docker compose --profile demo up api-gateway-demo`) that serves the
+storefront against in-memory stubs and badges itself as such.
+
+Endpoints added alongside the UI: `GET /healthz`, `GET /api/mode`,
+`GET|POST /api/usage*`, an `X-Cache: HIT|MISS` header on `GET /products/{id}`,
+and `DELETE /products/{id}/cache` for the cold-vs-warm demonstration.
+
 ## Architecture
 
 ```mermaid

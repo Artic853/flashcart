@@ -108,6 +108,8 @@ services:
       kafka:
         condition: service_healthy
 
+  # Also serves the storefront UI at http://localhost:8080/ (static resource,
+  # same origin as the API, so no CORS is involved).
   api-gateway:
     build: ./api-gateway
     ports:
@@ -118,9 +120,31 @@ services:
       INVENTORY_URI: http://inventory-service:8080
       ORDER_URI: http://order-service:8080
       PAYMENT_URI: http://payment-service:8080
+      # Visitor counter (embedded H2 file), on a volume so it survives restarts.
+      USAGE_DB: /data/usage
+    volumes:
+      - gateway_usage:/data
     depends_on:
       redis:
         condition: service_healthy
 
+  # Storefront-only demo: one JVM, no Postgres/Redis/Kafka, catalog+orders
+  # answered by in-memory stubs and badged as such in the UI.
+  #   docker compose --profile demo up api-gateway-demo   ->  http://localhost:8090/
+  # Deliberately on a different port so it can never collide with the real
+  # gateway above.
+  api-gateway-demo:
+    profiles: ["demo"]
+    build: ./api-gateway
+    ports:
+      - "8090:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      USAGE_DB: /data/usage
+    volumes:
+      - gateway_demo_usage:/data
+
 volumes:
   postgres_data:
+  gateway_usage:
+  gateway_demo_usage:
