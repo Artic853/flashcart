@@ -4,6 +4,12 @@
 
 A 5-service e-commerce backend modeled on Flipkart-style architecture: product catalog, inventory with reservations, saga-orchestrated orders, idempotent payments, and an API gateway — built with Java 21, Spring Boot 3, Kafka, Redis, and PostgreSQL.
 
+## Local checkout contract
+
+Start Docker and run `docker compose up --build` from the repository root. All published ports bind to loopback. Use the gateway at `http://127.0.0.1:8080`. Keep these development services local until authentication and service access controls are configured.
+
+`POST /orders` requires positive user IDs, positive product IDs, positive quantities and one line per product. Combine duplicate products before submitting. The service validates the entire basket before catalog lookups or reservations. Run `mvn -f order-service/pom.xml test` with Java 21 to check the order contract.
+
 ## Architecture
 
 ```mermaid

@@ -53,8 +53,8 @@ public class OrderService {
      *    service picks it up asynchronously.
      */
     public Order createOrder(CreateOrderRequest request) {
-        if (request.userId() == null || request.items() == null || request.items().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId and items are required");
+        if (request == null || !request.isValid()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use positive user and product IDs, unique products and positive quantities");
         }
 
         String orderId = UUID.randomUUID().toString();
@@ -74,7 +74,7 @@ public class OrderService {
             // Compensation: release any reservations made before the failure.
             safeRelease(orderId);
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Could not reserve stock: " + e.getResponseBodyAsString());
+                    "Could not reserve stock");
         }
 
         Order order = new Order(orderId, request.userId(), OrderStatus.RESERVED, total);

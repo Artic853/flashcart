@@ -26,5 +26,5 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Build and test
-        run: mvn -B verify
+        run: mvn -B -ntp -s ../.github/maven-settings.xml verify
         working-directory: ${{ matrix.service }}
