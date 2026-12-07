@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: flashcart
       POSTGRES_DB: flashcart
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql
@@ -19,7 +19,7 @@ services:
   redis:
     image: redis:7
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -36,7 +36,7 @@ services:
     depends_on:
       - zookeeper
     ports:
-      - "29092:29092"
+      - "127.0.0.1:29092:29092"
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
@@ -54,7 +54,7 @@ services:
   catalog-service:
     build: ./catalog-service
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flashcart
       SPRING_REDIS_HOST: redis
@@ -70,7 +70,7 @@ services:
   inventory-service:
     build: ./inventory-service
     ports:
-      - "8082:8080"
+      - "127.0.0.1:8082:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flashcart
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -83,7 +83,7 @@ services:
   order-service:
     build: ./order-service
     ports:
-      - "8083:8080"
+      - "127.0.0.1:8083:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flashcart
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -98,7 +98,7 @@ services:
   payment-service:
     build: ./payment-service
     ports:
-      - "8084:8080"
+      - "127.0.0.1:8084:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flashcart
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -111,7 +111,7 @@ services:
   api-gateway:
     build: ./api-gateway
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       SPRING_REDIS_HOST: redis
       CATALOG_URI: http://catalog-service:8080
